@@ -1,0 +1,476 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="LONGEVIA" />
+  <title>LONGEVIA</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" />
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { height: 100%; overscroll-behavior: none; -webkit-tap-highlight-color: transparent; }
+    input[type=number]::-webkit-inner-spin-button,
+    input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; }
+    input[type=number] { -moz-appearance: textfield; }
+    button { font-family: 'Outfit', sans-serif; }
+  </style>
+</head>
+<body>
+<div id="app"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+<script>
+const { useState, useEffect, useRef, createElement: h } = React;
+
+const CAL_QUICK = [10, 50, 100, 500];
+const PRO_QUICK = [10, 50, 100, 500];
+const DEFAULT_GOALS = { cal: 2000, pro: 150 };
+const MONTHS = ["January","February","March","April","May","June","July","August","September","October","November","December"];
+const DAYS = ["Su","Mo","Tu","We","Th","Fr","Sa"];
+
+const LIGHT = {
+  bg:"#F5F2ED", surface:"#FFFFFF", surface2:"#F0EDE8", border:"#E8E3DC",
+  text:"#1C1917", textMid:"#78716C", textDim:"#C4B5A5",
+  cal:"#2D6A4F", calLight:"#52B788", pro:"#B5850A", proLight:"#F4C842",
+  danger:"#C0392B", ringBg:"#EDE9E3", tabBg:"rgba(255,255,255,0.95)", shadow:"rgba(28,25,23,0.06)",
+};
+const DARK = {
+  bg:"#0F0F14", surface:"#1A1A24", surface2:"#13131C", border:"#2A2A38",
+  text:"#F0EDE8", textMid:"#8A8A9A", textDim:"#44445A",
+  cal:"#52B788", calLight:"#74C69D", pro:"#F4C842", proLight:"#FFD966",
+  danger:"#E05C4B", ringBg:"#1E1E2E", tabBg:"rgba(26,26,36,0.95)", shadow:"rgba(0,0,0,0.25)",
+};
+
+function getTodayET() {
+  const now = new Date();
+  const et = new Date(now.getTime() - 4 * 60 * 60 * 1000);
+  return et.toISOString().slice(0, 10);
+}
+function loadState() {
+  try { return JSON.parse(localStorage.getItem("longevia_v1") || "null"); }
+  catch { return null; }
+}
+function saveState(s) { localStorage.setItem("longevia_v1", JSON.stringify(s)); }
+
+// ── Ring ──────────────────────────────────────────────────────────────────────
+function Ring({ value, goal, color, ringBg, size }) {
+  size = size || 110;
+  const pct = Math.min(value / goal, 1);
+  const r = (size - 14) / 2;
+  const circ = 2 * Math.PI * r;
+  const dash = pct * circ;
+  return h('svg', { width: size, height: size, style: { transform: 'rotate(-90deg)', display: 'block' } },
+    h('circle', { cx: size/2, cy: size/2, r, fill: 'none', stroke: ringBg, strokeWidth: 10 }),
+    h('circle', { cx: size/2, cy: size/2, r, fill: 'none', stroke: color, strokeWidth: 10,
+      strokeDasharray: `${dash} ${circ}`, strokeLinecap: 'round',
+      style: { transition: 'stroke-dasharray 0.55s cubic-bezier(.4,2,.55,1)' } })
+  );
+}
+
+// ── QuickBtn ──────────────────────────────────────────────────────────────────
+function QuickBtn({ amt, color, T, mode, onTap }) {
+  const [active, setActive] = useState(false);
+  const sub = mode === 'sub';
+  const c = sub ? T.danger : color;
+  return h('button', {
+    onPointerDown: () => setActive(true),
+    onPointerUp: () => { setActive(false); onTap(amt); },
+    onPointerLeave: () => setActive(false),
+    style: {
+      flex: 1, padding: '8px 2px',
+      background: active ? c + '28' : T.surface2,
+      border: `1.5px solid ${active ? c + '70' : T.border}`,
+      borderRadius: 10, color: active ? c : T.textMid,
+      fontFamily: "'Outfit',sans-serif", fontWeight: 700, fontSize: 12,
+      cursor: 'pointer', transition: 'all 0.12s',
+      WebkitTapHighlightColor: 'transparent', userSelect: 'none',
+      touchAction: 'manipulation', whiteSpace: 'nowrap',
+    }
+  }, (sub ? '−' : '+') + amt);
+}
+
+// ── TrackerCard ───────────────────────────────────────────────────────────────
+function TrackerCard({ T, label, emoji, color, value, goal, quickAmounts, onAdd, onSetGoal }) {
+  const [input, setInput] = useState('');
+  const [goalInput, setGoalInput] = useState(String(goal));
+  const [editingGoal, setEditingGoal] = useState(false);
+  const [mode, setMode] = useState('add');
+  const pct = Math.min(Math.round((value / goal) * 100), 100);
+  const remaining = Math.max(goal - value, 0);
+  const isSub = mode === 'sub';
+  const done = value >= goal;
+
+  const handleAction = (amt) => {
+    const n = parseFloat(amt);
+    if (!isNaN(n) && n > 0) onAdd(isSub ? -Math.round(n) : Math.round(n));
+    setInput('');
+  };
+  const handleGoalSave = () => {
+    const n = parseFloat(goalInput);
+    if (!isNaN(n) && n > 0) onSetGoal(Math.round(n));
+    setEditingGoal(false);
+  };
+
+  return h('div', {
+    style: {
+      background: T.surface,
+      border: `1.5px solid ${isSub ? T.danger+'50' : done ? color+'50' : T.border}`,
+      borderRadius: 20, padding: '18px 16px 16px',
+      display: 'flex', flexDirection: 'column', gap: 14,
+      boxShadow: `0 2px 16px ${T.shadow}`,
+      transition: 'border-color 0.2s, box-shadow 0.2s, background 0.3s',
+    }
+  },
+    // Header
+    h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between' } },
+      h('div', { style: { display: 'flex', alignItems: 'center', gap: 8 } },
+        h('div', { style: { width: 34, height: 34, borderRadius: 10, background: (isSub ? T.danger : color)+'18', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 18 } }, emoji),
+        h('span', { style: { fontFamily: "'Outfit',sans-serif", fontWeight: 800, fontSize: 17, color: T.text } }, label),
+        done && !isSub && h('span', { style: { background: color+'18', color, borderRadius: 6, padding: '2px 7px', fontFamily: "'Outfit',sans-serif", fontWeight: 700, fontSize: 11 } }, '✓ Done')
+      ),
+      editingGoal
+        ? h('div', { style: { display: 'flex', gap: 6, alignItems: 'center' } },
+            h('input', { value: goalInput, onChange: e => setGoalInput(e.target.value),
+              onKeyDown: e => e.key === 'Enter' && handleGoalSave(), inputMode: 'numeric',
+              style: { width: 72, background: T.surface2, border: `1.5px solid ${color}60`, borderRadius: 8, color: T.text, padding: '5px 9px', fontFamily: "'Outfit',sans-serif", fontSize: 13, outline: 'none' }, autoFocus: true }),
+            h('button', { onClick: handleGoalSave, style: { background: color, border: 'none', borderRadius: 8, color: '#fff', padding: '5px 12px', fontWeight: 800, cursor: 'pointer', fontSize: 13 } }, '✓')
+          )
+        : h('button', { onClick: () => { setGoalInput(String(goal)); setEditingGoal(true); },
+            style: { background: T.surface2, border: `1.5px solid ${T.border}`, borderRadius: 8, color: T.textMid, padding: '5px 11px', fontSize: 11, cursor: 'pointer', fontFamily: "'Outfit',sans-serif", fontWeight: 600, WebkitTapHighlightColor: 'transparent' } },
+            'goal: ' + goal)
+    ),
+    // Ring + stats
+    h('div', { style: { display: 'flex', alignItems: 'center', gap: 18 } },
+      h('div', { style: { position: 'relative', flexShrink: 0, width: 110, height: 110 } },
+        h(Ring, { value, goal, color: isSub ? T.danger : color, ringBg: T.ringBg, size: 110 }),
+        h('div', { style: { position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' } },
+          h('span', { style: { fontFamily: "'Outfit',sans-serif", fontSize: 22, fontWeight: 900, color: isSub ? T.danger : color, lineHeight: 1 } }, pct + '%'),
+          h('span', { style: { fontFamily: "'Outfit',sans-serif", fontSize: 9, color: T.textDim, marginTop: 3, letterSpacing: 1, textTransform: 'uppercase' } }, 'done')
+        )
+      ),
+      h('div', { style: { flex: 1, display: 'flex', flexDirection: 'column', gap: 10 } },
+        ...[
+          { lbl: 'logged', val: value, c: isSub ? T.danger : color },
+          { lbl: 'goal', val: goal, c: T.textDim },
+          { lbl: 'left', val: remaining, c: remaining === 0 ? T.calLight : T.textMid },
+        ].map(({ lbl, val, c }) =>
+          h('div', { key: lbl, style: { display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', borderBottom: `1px solid ${T.border}`, paddingBottom: 6 } },
+            h('span', { style: { fontFamily: "'Outfit',sans-serif", fontSize: 10, color: T.textDim, letterSpacing: 1, textTransform: 'uppercase', fontWeight: 600 } }, lbl),
+            h('span', { style: { fontFamily: "'Outfit',sans-serif", fontWeight: 800, fontSize: 18, color: c } }, val)
+          )
+        )
+      )
+    ),
+    // Mode toggle
+    h('div', { style: { display: 'flex', background: T.surface2, borderRadius: 10, padding: 3, gap: 3, border: `1px solid ${T.border}` } },
+      ...['add','sub'].map(m =>
+        h('button', { key: m, onClick: () => setMode(m), style: {
+          flex: 1, padding: '8px', borderRadius: 8, border: 'none',
+          background: mode === m ? (m === 'sub' ? T.danger : color) : 'transparent',
+          color: mode === m ? '#fff' : T.textMid,
+          fontFamily: "'Outfit',sans-serif", fontWeight: 700, fontSize: 13,
+          cursor: 'pointer', transition: 'all 0.15s',
+          WebkitTapHighlightColor: 'transparent', touchAction: 'manipulation',
+          boxShadow: mode === m ? `0 2px 8px ${m === 'sub' ? T.danger : color}40` : 'none',
+        } }, m === 'add' ? '＋ Add' : '－ Remove')
+      )
+    ),
+    // Quick buttons
+    h('div', { style: { display: 'flex', gap: 6 } },
+      ...quickAmounts.map(amt => h(QuickBtn, { key: amt, amt, color, T, mode, onTap: handleAction }))
+    ),
+    // Manual input
+    h('div', { style: { display: 'flex', gap: 8 } },
+      h('input', {
+        type: 'number', inputMode: 'numeric',
+        placeholder: isSub ? 'remove amount...' : 'custom amount...',
+        value: input, onChange: e => setInput(e.target.value),
+        onKeyDown: e => e.key === 'Enter' && handleAction(input),
+        onFocus: e => e.target.style.borderColor = isSub ? T.danger : color,
+        onBlur: e => e.target.style.borderColor = T.border,
+        style: { flex: 1, background: T.surface2, border: `1.5px solid ${T.border}`, borderRadius: 12, color: T.text, padding: '11px 14px', fontFamily: "'Outfit',sans-serif", fontSize: 14, outline: 'none', WebkitAppearance: 'none', transition: 'border-color 0.2s' }
+      }),
+      h('button', {
+        onPointerDown: e => e.currentTarget.style.transform = 'scale(0.94)',
+        onPointerUp: e => { e.currentTarget.style.transform = 'scale(1)'; handleAction(input); },
+        onPointerLeave: e => e.currentTarget.style.transform = 'scale(1)',
+        style: { background: isSub ? T.danger : color, border: 'none', borderRadius: 12, color: '#fff', padding: '11px 22px', fontWeight: 900, fontSize: 20, cursor: 'pointer', transition: 'transform 0.1s', WebkitTapHighlightColor: 'transparent', touchAction: 'manipulation', boxShadow: `0 4px 14px ${isSub ? T.danger : color}40` }
+      }, isSub ? '−' : '+')
+    )
+  );
+}
+
+// ── CreatineCard ──────────────────────────────────────────────────────────────
+function CreatineCard({ T, taken, onToggle }) {
+  const [active, setActive] = useState(false);
+  return h('div', {
+    style: { background: T.surface, border: `1.5px solid ${taken ? T.cal+'50' : T.border}`, borderRadius: 20, padding: '16px 18px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', boxShadow: `0 2px 16px ${T.shadow}`, transition: 'all 0.3s' }
+  },
+    h('div', { style: { display: 'flex', alignItems: 'center', gap: 12 } },
+      h('div', { style: { width: 34, height: 34, borderRadius: 10, background: taken ? T.cal+'18' : T.surface2, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 18, transition: 'background 0.3s' } }, '🧪'),
+      h('div', null,
+        h('div', { style: { fontFamily: "'Outfit',sans-serif", fontWeight: 800, fontSize: 16, color: T.text } }, 'Creatine'),
+        h('div', { style: { fontFamily: "'Outfit',sans-serif", fontSize: 11, fontWeight: 600, color: taken ? T.cal : T.textDim, marginTop: 1, transition: 'color 0.3s' } }, taken ? '✓ Taken today' : 'Not yet')
+      )
+    ),
+    h('button', {
+      onPointerDown: () => setActive(true),
+      onPointerUp: () => { setActive(false); onToggle(); },
+      onPointerLeave: () => setActive(false),
+      style: { width: 76, height: 42, borderRadius: 999, background: taken ? T.cal : T.surface2, border: `2px solid ${taken ? T.cal : T.border}`, cursor: 'pointer', position: 'relative', transition: 'background 0.25s,border-color 0.25s', flexShrink: 0, WebkitTapHighlightColor: 'transparent', touchAction: 'manipulation', opacity: active ? 0.75 : 1, padding: 0, boxShadow: taken ? `0 4px 12px ${T.cal}40` : 'none' }
+    },
+      h('div', { style: { width: 30, height: 30, borderRadius: '50%', background: taken ? '#fff' : T.textDim, position: 'absolute', top: 5, left: taken ? 40 : 5, transition: 'left 0.25s cubic-bezier(.4,2,.55,1),background 0.25s', boxShadow: '0 1px 6px rgba(0,0,0,0.15)' } })
+    )
+  );
+}
+
+// ── DarkToggle ────────────────────────────────────────────────────────────────
+function DarkToggle({ dark, onToggle, T }) {
+  const [active, setActive] = useState(false);
+  return h('button', {
+    onPointerDown: () => setActive(true),
+    onPointerUp: () => { setActive(false); onToggle(); },
+    onPointerLeave: () => setActive(false),
+    style: { width: 52, height: 28, borderRadius: 999, background: dark ? T.cal : T.surface2, border: `1.5px solid ${dark ? T.cal : T.border}`, cursor: 'pointer', position: 'relative', transition: 'background 0.25s, border-color 0.25s', flexShrink: 0, WebkitTapHighlightColor: 'transparent', touchAction: 'manipulation', opacity: active ? 0.75 : 1, padding: 0 }
+  },
+    h('span', { style: { position: 'absolute', left: 6, top: '50%', transform: 'translateY(-50%)', fontSize: 11, opacity: dark ? 0 : 0.5, transition: 'opacity 0.2s' } }, '☀️'),
+    h('span', { style: { position: 'absolute', right: 5, top: '50%', transform: 'translateY(-50%)', fontSize: 11, opacity: dark ? 0.9 : 0, transition: 'opacity 0.2s' } }, '🌙'),
+    h('div', { style: { width: 20, height: 20, borderRadius: '50%', background: '#fff', position: 'absolute', top: 3, left: dark ? 28 : 4, transition: 'left 0.25s cubic-bezier(.4,2,.55,1)', boxShadow: '0 1px 4px rgba(0,0,0,0.2)' } })
+  );
+}
+
+// ── CalendarPage ──────────────────────────────────────────────────────────────
+function CalendarPage({ T, history }) {
+  const today = getTodayET();
+  const todayDate = new Date(today + 'T12:00:00');
+  const [viewYear, setViewYear] = useState(todayDate.getFullYear());
+  const [viewMonth, setViewMonth] = useState(todayDate.getMonth());
+
+  const firstDay = new Date(viewYear, viewMonth, 1).getDay();
+  const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
+  const cells = [];
+  for (let i = 0; i < firstDay; i++) cells.push(null);
+  for (let d = 1; d <= daysInMonth; d++) cells.push(d);
+
+  const monthKey = `${viewYear}-${String(viewMonth + 1).padStart(2, '0')}`;
+  let hit = 0, tracked = 0;
+  for (let d = 1; d <= daysInMonth; d++) {
+    const key = `${monthKey}-${String(d).padStart(2, '0')}`;
+    const entry = history[key];
+    if (key <= today && entry) { tracked++; if (entry.calHit && entry.proHit) hit++; }
+  }
+  const consistency = tracked > 0 ? Math.round((hit / tracked) * 100) : null;
+
+  const getDayStatus = (d) => {
+    const key = `${monthKey}-${String(d).padStart(2,'0')}`;
+    if (key > today) return 'future';
+    const entry = history[key];
+    if (!entry) return 'missed';
+    if (entry.calHit && entry.proHit) return 'full';
+    if (entry.calHit || entry.proHit) return 'partial';
+    return 'missed';
+  };
+
+  const prevMonth = () => { if (viewMonth === 0) { setViewMonth(11); setViewYear(y=>y-1); } else setViewMonth(m=>m-1); };
+  const nextMonth = () => { if (viewMonth === 11) { setViewMonth(0); setViewYear(y=>y+1); } else setViewMonth(m=>m+1); };
+
+  const statusStyle = (status, isToday) => {
+    if (isToday) return { bg: T.text, border: 'none', color: T.bg, fw: 900 };
+    switch (status) {
+      case 'full':    return { bg: T.cal+'20', border: `1.5px solid ${T.cal}60`, color: T.cal, fw: 700 };
+      case 'partial': return { bg: T.pro+'20', border: `1.5px solid ${T.pro}60`, color: T.pro, fw: 700 };
+      case 'missed':  return { bg: T.danger+'12', border: `1.5px solid ${T.danger}35`, color: T.danger+'90', fw: 500 };
+      default:        return { bg: 'transparent', border: 'none', color: T.textDim, fw: 400 };
+    }
+  };
+
+  return h('div', { style: { padding: '0 14px 40px' } },
+    // Month nav
+    h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 18 } },
+      h('button', { onClick: prevMonth, style: { background: T.surface, border: `1.5px solid ${T.border}`, borderRadius: 12, color: T.textMid, width: 40, height: 40, fontSize: 18, cursor: 'pointer', WebkitTapHighlightColor: 'transparent', display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: `0 1px 4px ${T.shadow}` } }, '‹'),
+      h('div', { style: { textAlign: 'center' } },
+        h('div', { style: { fontFamily: "'Outfit',sans-serif", fontWeight: 800, fontSize: 19, color: T.text } }, MONTHS[viewMonth]),
+        h('div', { style: { fontFamily: "'Outfit',sans-serif", fontSize: 11, color: T.textDim, fontWeight: 600 } }, viewYear)
+      ),
+      h('button', { onClick: nextMonth, style: { background: T.surface, border: `1.5px solid ${T.border}`, borderRadius: 12, color: T.textMid, width: 40, height: 40, fontSize: 18, cursor: 'pointer', WebkitTapHighlightColor: 'transparent', display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: `0 1px 4px ${T.shadow}` } }, '›')
+    ),
+    // Consistency card
+    h('div', { style: { background: T.surface, border: `1.5px solid ${T.border}`, borderRadius: 20, padding: '18px 20px', marginBottom: 18, display: 'flex', alignItems: 'center', justifyContent: 'space-between', boxShadow: `0 2px 12px ${T.shadow}` } },
+      h('div', null,
+        h('div', { style: { fontFamily: "'Outfit',sans-serif", fontSize: 10, color: T.textDim, letterSpacing: 1.5, textTransform: 'uppercase', fontWeight: 700 } }, 'Monthly Consistency'),
+        h('div', { style: { fontFamily: "'Outfit',sans-serif", fontWeight: 900, fontSize: 38, color: consistency !== null ? T.cal : T.textDim, marginTop: 2, lineHeight: 1 } }, consistency !== null ? consistency + '%' : '—'),
+        h('div', { style: { fontFamily: "'Outfit',sans-serif", fontSize: 11, color: T.textMid, marginTop: 4, fontWeight: 500 } }, `${hit} of ${tracked} days — both goals hit`)
+      ),
+      h('div', { style: { width: 56, height: 56, borderRadius: 16, background: consistency === null ? T.surface2 : consistency >= 80 ? T.cal+'20' : consistency >= 50 ? T.pro+'20' : T.danger+'14', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 28 } },
+        consistency === null ? '📅' : consistency >= 80 ? '🔥' : consistency >= 50 ? '💪' : '📈'
+      )
+    ),
+    // Legend
+    h('div', { style: { display: 'flex', gap: 14, marginBottom: 12, flexWrap: 'wrap' } },
+      ...[{ color: T.cal, label: 'Both goals' }, { color: T.pro, label: '1 goal' }, { color: T.danger, label: 'Missed' }].map(({ color, label }) =>
+        h('div', { key: label, style: { display: 'flex', alignItems: 'center', gap: 5 } },
+          h('div', { style: { width: 9, height: 9, borderRadius: '50%', background: color+'60', border: `1.5px solid ${color}` } }),
+          h('span', { style: { fontFamily: "'Outfit',sans-serif", fontSize: 11, color: T.textMid, fontWeight: 600 } }, label)
+        )
+      )
+    ),
+    // Day headers
+    h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(7,1fr)', marginBottom: 8 } },
+      ...DAYS.map(d => h('div', { key: d, style: { textAlign: 'center', fontFamily: "'Outfit',sans-serif", fontSize: 11, color: T.textDim, fontWeight: 700, letterSpacing: 0.5 } }, d))
+    ),
+    // Grid
+    h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(7,1fr)', gap: '7px 4px' } },
+      ...cells.map((d, i) => {
+        if (!d) return h('div', { key: 'e'+i });
+        const key = `${monthKey}-${String(d).padStart(2,'0')}`;
+        const isToday = key === today;
+        const s = statusStyle(getDayStatus(d), isToday);
+        return h('div', { key: d, style: { display: 'flex', justifyContent: 'center' } },
+          h('div', { style: { width: 34, height: 34, borderRadius: 10, background: s.bg, border: s.border, display: 'flex', alignItems: 'center', justifyContent: 'center', fontFamily: "'Outfit',sans-serif", fontWeight: s.fw, fontSize: 12, color: s.color } }, d)
+        );
+      })
+    )
+  );
+}
+
+// ── App ───────────────────────────────────────────────────────────────────────
+function App() {
+  const [dark, setDark] = useState(false);
+  const T = dark ? DARK : LIGHT;
+  const [page, setPage] = useState('tracker');
+  const [cal, setCal] = useState(0);
+  const [pro, setPro] = useState(0);
+  const [creatine, setCreatine] = useState(false);
+  const [goals, setGoals] = useState(DEFAULT_GOALS);
+  const [lastDate, setLastDate] = useState(getTodayET());
+  const [history, setHistory] = useState({});
+  const [showReset, setShowReset] = useState(false);
+  const timerRef = useRef(null);
+
+  const saveHistory = (calVal, proVal, goalsVal, date, hist) => {
+    const updated = { ...hist, [date]: { calHit: calVal >= goalsVal.cal, proHit: proVal >= goalsVal.pro, cal: calVal, pro: proVal } };
+    setHistory(updated);
+    return updated;
+  };
+
+  useEffect(() => {
+    const s = loadState();
+    const today = getTodayET();
+    if (s) {
+      const hist = s.history || {};
+      if (s.date !== today) {
+        if (s.date) hist[s.date] = { calHit: (s.cal||0) >= (s.goals?.cal||DEFAULT_GOALS.cal), proHit: (s.pro||0) >= (s.goals?.pro||DEFAULT_GOALS.pro), cal: s.cal||0, pro: s.pro||0 };
+        setCal(0); setPro(0); setCreatine(false); setLastDate(today);
+        setHistory(hist); setGoals(s.goals || DEFAULT_GOALS);
+      } else {
+        setCal(s.cal??0); setPro(s.pro??0); setCreatine(s.creatine??false);
+        setLastDate(s.date??today); setHistory(hist); setGoals(s.goals||DEFAULT_GOALS);
+      }
+      if (s.dark !== undefined) setDark(s.dark);
+    }
+  }, []);
+
+  useEffect(() => {
+    const hist = saveHistory(cal, pro, goals, lastDate, history);
+    saveState({ cal, pro, creatine, goals, date: lastDate, history: hist, dark });
+  }, [cal, pro, creatine, goals, lastDate, dark]);
+
+  useEffect(() => {
+    function schedule() {
+      const now = new Date(), next = new Date(now);
+      next.setUTCHours(4, 0, 0, 0);
+      if (next <= now) next.setUTCDate(next.getUTCDate() + 1);
+      timerRef.current = setTimeout(() => {
+        const today = getTodayET();
+        setCal(0); setPro(0); setCreatine(false); setLastDate(today); schedule();
+      }, next - now);
+    }
+    schedule();
+    return () => clearTimeout(timerRef.current);
+  }, []);
+
+  const handleReset = () => { setCal(0); setPro(0); setCreatine(false); setLastDate(getTodayET()); setShowReset(false); };
+
+  // Dynamic body bg
+  useEffect(() => {
+    document.body.style.background = T.bg;
+    document.body.style.transition = 'background 0.3s';
+  }, [dark]);
+
+  return h('div', { style: { minHeight: '100dvh', background: T.bg, paddingBottom: 80, transition: 'background 0.3s', fontFamily: "'Outfit',sans-serif" } },
+
+    // Brand bar
+    h('div', { style: { padding: '50px 18px 0', display: 'flex', alignItems: 'center', justifyContent: 'space-between' } },
+      h('div', { style: { display: 'flex', alignItems: 'center', gap: 8 } },
+        h('div', { style: { width: 32, height: 32, borderRadius: 9, background: T.cal, display: 'flex', alignItems: 'center', justifyContent: 'center' } },
+          h('span', { style: { color: dark ? '#0F0F14' : '#fff', fontSize: 16 } }, '🔥')
+        ),
+        h('span', { style: { fontFamily: "'Outfit',sans-serif", fontWeight: 900, fontSize: 22, color: T.text, letterSpacing: -0.5 } }, 'LONGEVIA'),
+        h('span', { style: { fontSize: 20 } }, '🌿')
+      ),
+      h('div', { style: { display: 'flex', alignItems: 'center', gap: 10 } },
+        h(DarkToggle, { dark, onToggle: () => setDark(d => !d), T }),
+        page === 'tracker' && h('button', { onClick: () => setShowReset(true), style: { background: T.danger+'14', border: `1px solid ${T.danger}35`, borderRadius: 10, color: T.danger, padding: '7px 14px', fontFamily: "'Outfit',sans-serif", fontWeight: 700, fontSize: 13, cursor: 'pointer', WebkitTapHighlightColor: 'transparent' } }, 'Reset')
+      )
+    ),
+
+    // Date
+    page === 'tracker' && h('div', { style: { padding: '6px 18px 10px' } },
+      h('span', { style: { fontFamily: "'Outfit',sans-serif", fontSize: 12, color: T.textDim, fontWeight: 600, letterSpacing: 0.5 } }, lastDate)
+    ),
+
+    // Progress bar
+    page === 'tracker' && h('div', { style: { padding: '0 18px 0' } },
+      h('div', { style: { height: 6, borderRadius: 999, background: T.border, overflow: 'hidden', display: 'flex', gap: 3 } },
+        h('div', { style: { width: `${Math.min(cal/goals.cal*50,50)}%`, background: `linear-gradient(90deg,${T.cal},${T.calLight})`, borderRadius: 999, transition: 'width 0.5s cubic-bezier(.4,2,.55,1)' } }),
+        h('div', { style: { width: `${Math.min(pro/goals.pro*50,50)}%`, background: `linear-gradient(90deg,${T.pro},${T.proLight})`, borderRadius: 999, transition: 'width 0.5s cubic-bezier(.4,2,.55,1)' } })
+      ),
+      h('div', { style: { display: 'flex', justifyContent: 'space-between', marginTop: 5, fontFamily: "'Outfit',sans-serif", fontSize: 10, fontWeight: 700, letterSpacing: 0.5 } },
+        h('span', { style: { color: T.cal } }, '🔥 CAL'),
+        h('span', { style: { color: T.pro } }, '💪 PROTEIN')
+      )
+    ),
+
+    // Page content
+    page === 'tracker'
+      ? h('div', { style: { padding: '12px 14px 0', display: 'flex', flexDirection: 'column', gap: 12 } },
+          h(TrackerCard, { T, label: 'Calories', emoji: '🔥', color: T.cal, value: cal, goal: goals.cal, quickAmounts: CAL_QUICK, onAdd: n => setCal(c => Math.max(0,c+n)), onSetGoal: n => setGoals(g => ({...g,cal:n})) }),
+          h(TrackerCard, { T, label: 'Protein', emoji: '💪', color: T.pro, value: pro, goal: goals.pro, quickAmounts: PRO_QUICK, onAdd: n => setPro(p => Math.max(0,p+n)), onSetGoal: n => setGoals(g => ({...g,pro:n})) }),
+          h(CreatineCard, { T, taken: creatine, onToggle: () => setCreatine(v => !v) })
+        )
+      : h('div', { style: { paddingTop: 20 } }, h(CalendarPage, { T, history })),
+
+    // Tab bar
+    h('div', { style: { position: 'fixed', bottom: 0, left: 0, right: 0, background: T.tabBg, backdropFilter: 'blur(20px)', WebkitBackdropFilter: 'blur(20px)', borderTop: `1px solid ${T.border}`, display: 'flex', paddingBottom: 'env(safe-area-inset-bottom)', zIndex: 50, transition: 'background 0.3s, border-color 0.3s' } },
+      ...[{ id: 'tracker', icon: '🔥', label: 'Today', color: T.cal }, { id: 'calendar', icon: '📅', label: 'History', color: T.pro }].map(({ id, icon, label, color }) =>
+        h('button', { key: id, onClick: () => setPage(id), style: { flex: 1, padding: '12px 0 10px', background: 'transparent', border: 'none', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 3, cursor: 'pointer', WebkitTapHighlightColor: 'transparent', touchAction: 'manipulation' } },
+          h('span', { style: { fontSize: 20, opacity: page === id ? 1 : 0.3 } }, icon),
+          h('span', { style: { fontFamily: "'Outfit',sans-serif", fontSize: 11, fontWeight: 700, color: page === id ? color : T.textDim, transition: 'color 0.2s' } }, label),
+          page === id && h('div', { style: { width: 22, height: 3, borderRadius: 999, background: color, marginTop: 1 } })
+        )
+      )
+    ),
+
+    // Reset modal
+    showReset && h('div', { onClick: () => setShowReset(false), style: { position: 'fixed', inset: 0, background: dark ? 'rgba(0,0,0,0.5)' : 'rgba(28,25,23,0.38)', backdropFilter: 'blur(8px)', WebkitBackdropFilter: 'blur(8px)', display: 'flex', alignItems: 'flex-end', justifyContent: 'center', zIndex: 100, padding: '0 14px 44px' } },
+      h('div', { onClick: e => e.stopPropagation(), style: { background: T.surface, border: `1.5px solid ${T.border}`, borderRadius: 28, padding: '26px 22px', width: '100%', maxWidth: 420, display: 'flex', flexDirection: 'column', gap: 12, boxShadow: `0 -8px 40px ${T.shadow}` } },
+        h('div', { style: { textAlign: 'center' } },
+          h('div', { style: { fontSize: 36, marginBottom: 8 } }, '🗑️'),
+          h('div', { style: { fontFamily: "'Outfit',sans-serif", fontWeight: 800, fontSize: 19, color: T.text } }, 'Reset Today?'),
+          h('div', { style: { fontFamily: "'Outfit',sans-serif", fontSize: 12, color: T.textMid, marginTop: 6 } }, 'Clears calories, protein & creatine. Goals & history stay.')
+        ),
+        h('button', { onClick: handleReset, style: { background: T.danger, border: 'none', borderRadius: 14, color: '#fff', padding: '15px', fontFamily: "'Outfit',sans-serif", fontWeight: 800, fontSize: 15, cursor: 'pointer', WebkitTapHighlightColor: 'transparent', boxShadow: `0 4px 16px ${T.danger}40` } }, 'Yes, Reset'),
+        h('button', { onClick: () => setShowReset(false), style: { background: T.surface2, border: `1.5px solid ${T.border}`, borderRadius: 14, color: T.textMid, padding: '13px', fontFamily: "'Outfit',sans-serif", fontWeight: 700, fontSize: 14, cursor: 'pointer', WebkitTapHighlightColor: 'transparent' } }, 'Cancel')
+      )
+    )
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('app')).render(h(App));
+</script>
+</body>
+</html>
